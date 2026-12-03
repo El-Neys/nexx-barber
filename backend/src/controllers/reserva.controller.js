@@ -1,4 +1,3 @@
-
 import mongoose from 'mongoose';
 import Reserva from '../models/reserva.model.js';
 import Barbero from '../models/barbero.model.js';
@@ -7,7 +6,9 @@ import env from '../config/env.js';
 
 const ZONA_HORARIA = env.timezone || 'America/Bogota';
 
+// ============================================================
 // CONFIGURACIÓN OFICIAL DE NEXX BARBER
+// ============================================================
 
 // Días en los que se reciben reservas
 const DIAS_DISPONIBLES = [
@@ -35,15 +36,14 @@ const HORARIOS_DISPONIBLES = [
   '20:00'
 ];
 
-// Comprobar si el día permite reservas
-const esDiaDisponible = (fecha) => {
-  return DIAS_DISPONIBLES.includes(obtenerDiaSemana(fecha));
-};
+// La jornada termina a las 21:00 y hay pausa de almuerzo de 13:00 a 14:00
+const HORA_CIERRE = 21 * 60;
+const ALMUERZO_INICIO = 13 * 60;
+const ALMUERZO_FIN = 14 * 60;
 
-// Comprobar si la hora permite reservas
-const esHoraDisponible = (hora) => {
-  return HORARIOS_DISPONIBLES.includes(hora);
-};
+// ============================================================
+// FUNCIONES AUXILIARES
+// ============================================================
 
 // Obtener el día de la semana en la zona horaria configurada
 const obtenerDiaSemana = (fecha) => {
@@ -71,6 +71,11 @@ const obtenerHora = (fecha) => {
   return `${hora}:${minuto}`;
 };
 
+// Convertir HH:mm a minutos
+const horaAMinutos = (hora) => {
+  return Number(hora.slice(0, 2)) * 60 + Number(hora.slice(3, 5));
+};
+
 // Convertir minutos a HH:mm
 const minutosAHora = (minutos) => {
   const hora = Math.floor(minutos / 60);
@@ -95,7 +100,46 @@ const obtenerFechaLocal = (fecha) => {
   return `${anio}-${mes}-${dia}`;
 };
 
+// Comprobar si el día permite reservas
+const esDiaDisponible = (fecha) => {
+  return DIAS_DISPONIBLES.includes(obtenerDiaSemana(fecha));
+};
+
+// Comprobar si la hora permite reservas
+const esHoraDisponible = (hora) => {
+  return HORARIOS_DISPONIBLES.includes(hora);
+};
+
+// Validar que una reserva cumpla el horario de NEXX Barber.
+// Devuelve un mensaje de error, o null si todo está bien.
+const validarHorarioNegocio = (inicio, duracion) => {
+  if (!esDiaDisponible(inicio)) {
+    return 'El barbero no trabaja ese día';
+  }
+
+  const horaInicio = obtenerHora(inicio);
+
+  if (!esHoraDisponible(horaInicio)) {
+    return 'La hora seleccionada no está disponible';
+  }
+
+  const minutosInicio = horaAMinutos(horaInicio);
+  const minutosFin = minutosInicio + duracion;
+
+  if (minutosFin > HORA_CIERRE) {
+    return 'La reserva supera el horario de atención';
+  }
+
+  if (minutosInicio < ALMUERZO_FIN && minutosFin > ALMUERZO_INICIO) {
+    return 'La reserva atraviesa la pausa de almuerzo';
+  }
+
+  return null;
+};
+
+// ============================================================
 // CREAR RESERVA
+// ============================================================
 export const crearReserva = async (req, res, next) => {
   try {
     const {
@@ -144,15 +188,10 @@ export const crearReserva = async (req, res, next) => {
       });
     }
 
-    // 4. Validar día de atención
-
-if (!esDiaDisponible(fechaLocal)) {
-  return res.status(200).json({
-    fecha,
-    horariosDisponibles: [],
-    mensaje: 'El barbero no trabaja ese día'
-  });
-}
+    // 4. Comprobar que el barbero ofrezca el servicio
+    const ofreceServicio = barbero.servicios.some(
+      id => id.toString() === servicioId.toString()
+    );
 
     if (!ofreceServicio) {
       return res.status(400).json({
@@ -186,55 +225,14 @@ if (!esDiaDisponible(fechaLocal)) {
 
     const fin = new Date(inicio.getTime() + duracion * 60000);
 
-    // 7. Obtener día y horas de Colombia
-    const diaSemana = obtenerDiaSemana(inicio);
-    const horaInicio = obtenerHora(inicio);
-    const horaFin = obtenerHora(fin);
+    // 7. Validar día, hora y jornada de atención
+    const errorHorario = validarHorarioNegocio(inicio, duracion);
 
-    // 8. Validar día y hora permitidos
-
-if (!esDiaDisponible(inicio)) {
-  return res.status(400).json({
-    mensaje: 'El barbero no trabaja ese día'
-  });
-}
-
-if (!esHoraDisponible(horaInicio)) {
-  return res.status(400).json({
-    mensaje: 'La hora seleccionada no está disponible'
-  });
-}
-
-// La jornada termina a las 21:00
-const minutosInicio = Number(horaInicio.slice(0, 2)) * 60
-  + Number(horaInicio.slice(3, 5));
-
-if (minutosInicio + duracion > 21 * 60) {
-  return res.status(400).json({
-    mensaje: 'La reserva supera el horario de atención'
-  });
-}
-    if (horariosDia.length === 0) {
-      return res.status(400).json({
-        mensaje: 'El barbero no trabaja ese día'
-      });
+    if (errorHorario) {
+      return res.status(400).json({ mensaje: errorHorario });
     }
 
-    const dentroDelHorario = horariosDia.some(horario =>
-      horaInicio >= horario.horaInicio &&
-      horaFin <= horario.horaFin
-    );
-
-    if (
-      !dentroDelHorario ||
-      fin.getTime() <= inicio.getTime()
-    ) {
-      return res.status(400).json({
-        mensaje: 'La reserva está fuera del horario laboral o atraviesa la pausa de almuerzo'
-      });
-    }
-
-    // 9. Comprobar reservas que se crucen
+    // 8. Comprobar reservas que se crucen
     const reservaExistente = await Reserva.findOne({
       barbero: barberoId,
       estado: { $ne: 'cancelada' },
@@ -248,7 +246,7 @@ if (minutosInicio + duracion > 21 * 60) {
       });
     }
 
-    // 10. Crear reserva
+    // 9. Crear reserva
     const reserva = await Reserva.create({
       cliente: {
         nombre: cliente.nombre.trim(),
@@ -273,7 +271,9 @@ if (minutosInicio + duracion > 21 * 60) {
   }
 };
 
+// ============================================================
 // CONSULTAR DISPONIBILIDAD
+// ============================================================
 export const obtenerDisponibilidad = async (req, res, next) => {
   try {
     const {
@@ -342,14 +342,8 @@ export const obtenerDisponibilidad = async (req, res, next) => {
       });
     }
 
-    // 4. Obtener jornada laboral del día
-    const diaSemana = obtenerDiaSemana(fechaLocal);
-
-    const horariosDia = barbero.horario.filter(
-      horario => horario.diaSemana === diaSemana
-    );
-
-    if (horariosDia.length === 0) {
+    // 4. Validar día de atención
+    if (!esDiaDisponible(fechaLocal)) {
       return res.status(200).json({
         fecha,
         horariosDisponibles: [],
@@ -357,7 +351,16 @@ export const obtenerDisponibilidad = async (req, res, next) => {
       });
     }
 
-    // 5. Obtener reservas del día
+    // 5. Validar duración
+    const duracion = servicio.duracionMinutos;
+
+    if (!Number.isFinite(duracion) || duracion <= 0) {
+      return res.status(400).json({
+        mensaje: 'La duración del servicio no es válida'
+      });
+    }
+
+    // 6. Obtener reservas del día
     // Colombia utiliza UTC-5.
     const inicioDia = new Date(`${fecha}T00:00:00-05:00`);
 
@@ -372,60 +375,35 @@ export const obtenerDisponibilidad = async (req, res, next) => {
       fechaHoraFin: { $gt: inicioDia }
     }).select('fechaHoraInicio fechaHoraFin');
 
-    // 6. Generar horarios disponibles
-    const duracion = servicio.duracionMinutos;
-
-    if (!Number.isFinite(duracion) || duracion <= 0) {
-      return res.status(400).json({
-        mensaje: 'La duración del servicio no es válida'
-      });
-    }
-
+    // 7. Generar horarios disponibles
     const ahora = new Date();
     const horariosDisponibles = [];
 
-    for (const horario of horariosDia) {
-      const [horaInicio, minutoInicio] = horario.horaInicio
-        .split(':')
-        .map(Number);
+    for (const hora of HORARIOS_DISPONIBLES) {
+      const inicioCandidato = new Date(`${fecha}T${hora}:00-05:00`);
 
-      const [horaFin, minutoFin] = horario.horaFin
-        .split(':')
-        .map(Number);
+      // No ofrecer horas que ya pasaron
+      if (inicioCandidato <= ahora) {
+        continue;
+      }
 
-      const inicioMinutos = horaInicio * 60 + minutoInicio;
-      const finMinutos = horaFin * 60 + minutoFin;
+      // Respetar jornada, cierre y pausa de almuerzo
+      if (validarHorarioNegocio(inicioCandidato, duracion)) {
+        continue;
+      }
 
-      // Intervalos de 60 minutos
-      for (
-        let minuto = inicioMinutos;
-        minuto + duracion <= finMinutos;
-        minuto += 60
-      ) {
-        const hora = minutosAHora(minuto);
+      const finCandidato = new Date(
+        inicioCandidato.getTime() + duracion * 60000
+      );
 
-        const inicioCandidato = new Date(
-          `${fecha}T${hora}:00-05:00`
-        );
+      // Comprobar que no exista una reserva cruzada
+      const ocupado = reservas.some(reserva =>
+        inicioCandidato < reserva.fechaHoraFin &&
+        finCandidato > reserva.fechaHoraInicio
+      );
 
-        const finCandidato = new Date(
-          inicioCandidato.getTime() + duracion * 60000
-        );
-
-        // No ofrecer horas que ya pasaron
-        if (inicioCandidato <= ahora) {
-          continue;
-        }
-
-        // Comprobar que no exista una reserva cruzada
-        const ocupado = reservas.some(reserva =>
-          inicioCandidato < reserva.fechaHoraFin &&
-          finCandidato > reserva.fechaHoraInicio
-        );
-
-        if (!ocupado) {
-          horariosDisponibles.push(hora);
-        }
+      if (!ocupado) {
+        horariosDisponibles.push(hora);
       }
     }
 
@@ -442,7 +420,9 @@ export const obtenerDisponibilidad = async (req, res, next) => {
   }
 };
 
+// ============================================================
 // CONSULTAR TODAS LAS RESERVAS
+// ============================================================
 export const obtenerReservas = async (req, res, next) => {
   try {
     const reservas = await Reserva.find()
@@ -457,7 +437,9 @@ export const obtenerReservas = async (req, res, next) => {
   }
 };
 
+// ============================================================
 // CONSULTAR UNA RESERVA
+// ============================================================
 export const obtenerReserva = async (req, res, next) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) {
@@ -483,7 +465,9 @@ export const obtenerReserva = async (req, res, next) => {
   }
 };
 
+// ============================================================
 // ACTUALIZAR RESERVA
+// ============================================================
 export const actualizarReserva = async (req, res, next) => {
   try {
     // 1. Validar ID
@@ -595,30 +579,11 @@ export const actualizarReserva = async (req, res, next) => {
       inicio.getTime() + duracion * 60000
     );
 
-    // 9. Comprobar jornada laboral
-    const diaSemana = obtenerDiaSemana(inicio);
-    const horaInicio = obtenerHora(inicio);
-    const horaFin = obtenerHora(fin);
+    // 9. Validar día, hora y jornada de atención
+    const errorHorario = validarHorarioNegocio(inicio, duracion);
 
-    const horariosDia = barbero.horario.filter(
-      horario => horario.diaSemana === diaSemana
-    );
-
-    if (horariosDia.length === 0) {
-      return res.status(400).json({
-        mensaje: 'El barbero no trabaja ese día'
-      });
-    }
-
-    const dentroDelHorario = horariosDia.some(horario =>
-      horaInicio >= horario.horaInicio &&
-      horaFin <= horario.horaFin
-    );
-
-    if (!dentroDelHorario || fin <= inicio) {
-      return res.status(400).json({
-        mensaje: 'La reserva está fuera del horario laboral o atraviesa la pausa de almuerzo'
-      });
+    if (errorHorario) {
+      return res.status(400).json({ mensaje: errorHorario });
     }
 
     // 10. Comprobar cruces con otras reservas
@@ -668,7 +633,9 @@ export const actualizarReserva = async (req, res, next) => {
   }
 };
 
+// ============================================================
 // CANCELAR RESERVA
+// ============================================================
 export const cancelarReserva = async (req, res, next) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) {
