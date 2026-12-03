@@ -73,11 +73,17 @@ const reservaSchema = new mongoose.Schema(
   }
 );
 
-// Facilita las búsquedas de reservas por barbero y fecha
+// Índice para consultar reservas por barbero y fecha
 reservaSchema.index({
   barbero: 1,
   fechaHoraInicio: 1
 });
+
+// Eliminar automáticamente las reservas al finalizar el servicio
+reservaSchema.index(
+  { fechaHoraFin: 1 },
+  { expireAfterSeconds: 0 }
+);
 
 const Reserva = mongoose.model('Reserva', reservaSchema);
 

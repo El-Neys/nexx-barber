@@ -7,6 +7,44 @@ import env from '../config/env.js';
 
 const ZONA_HORARIA = env.timezone || 'America/Bogota';
 
+// CONFIGURACIÓN OFICIAL DE NEXX BARBER
+
+// Días en los que se reciben reservas
+const DIAS_DISPONIBLES = [
+  'lunes',
+  'martes',
+  'miercoles',
+  'jueves',
+  'viernes',
+  'sabado',
+  'domingo'
+];
+
+// Horarios exactos de inicio de las reservas
+const HORARIOS_DISPONIBLES = [
+  '09:00',
+  '10:00',
+  '11:00',
+  '12:00',
+  '14:00',
+  '15:00',
+  '16:00',
+  '17:00',
+  '18:00',
+  '19:00',
+  '20:00'
+];
+
+// Comprobar si el día permite reservas
+const esDiaDisponible = (fecha) => {
+  return DIAS_DISPONIBLES.includes(obtenerDiaSemana(fecha));
+};
+
+// Comprobar si la hora permite reservas
+const esHoraDisponible = (hora) => {
+  return HORARIOS_DISPONIBLES.includes(hora);
+};
+
 // Obtener el día de la semana en la zona horaria configurada
 const obtenerDiaSemana = (fecha) => {
   return new Intl.DateTimeFormat('es-CO', {
@@ -106,10 +144,15 @@ export const crearReserva = async (req, res, next) => {
       });
     }
 
-    // 4. Comprobar que el barbero ofrezca el servicio
-    const ofreceServicio = barbero.servicios.some(
-      id => id.toString() === servicioId.toString()
-    );
+    // 4. Validar día de atención
+
+if (!esDiaDisponible(fechaLocal)) {
+  return res.status(200).json({
+    fecha,
+    horariosDisponibles: [],
+    mensaje: 'El barbero no trabaja ese día'
+  });
+}
 
     if (!ofreceServicio) {
       return res.status(400).json({
@@ -148,11 +191,29 @@ export const crearReserva = async (req, res, next) => {
     const horaInicio = obtenerHora(inicio);
     const horaFin = obtenerHora(fin);
 
-    // 8. Comprobar los intervalos laborales del día
-    const horariosDia = barbero.horario.filter(
-      horario => horario.diaSemana === diaSemana
-    );
+    // 8. Validar día y hora permitidos
 
+if (!esDiaDisponible(inicio)) {
+  return res.status(400).json({
+    mensaje: 'El barbero no trabaja ese día'
+  });
+}
+
+if (!esHoraDisponible(horaInicio)) {
+  return res.status(400).json({
+    mensaje: 'La hora seleccionada no está disponible'
+  });
+}
+
+// La jornada termina a las 21:00
+const minutosInicio = Number(horaInicio.slice(0, 2)) * 60
+  + Number(horaInicio.slice(3, 5));
+
+if (minutosInicio + duracion > 21 * 60) {
+  return res.status(400).json({
+    mensaje: 'La reserva supera el horario de atención'
+  });
+}
     if (horariosDia.length === 0) {
       return res.status(400).json({
         mensaje: 'El barbero no trabaja ese día'
@@ -335,11 +396,11 @@ export const obtenerDisponibilidad = async (req, res, next) => {
       const inicioMinutos = horaInicio * 60 + minutoInicio;
       const finMinutos = horaFin * 60 + minutoFin;
 
-      // Intervalos de 30 minutos
+      // Intervalos de 60 minutos
       for (
         let minuto = inicioMinutos;
         minuto + duracion <= finMinutos;
-        minuto += 30
+        minuto += 60
       ) {
         const hora = minutosAHora(minuto);
 

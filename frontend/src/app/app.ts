@@ -96,21 +96,23 @@ export class App {
     });
   }
 
-  generarDiasDisponibles(): void {
-    const hoy = new Date();
+  
+generarDiasDisponibles(): void {
+  const hoy = new Date();
 
-    for (let i = 1; i <= 7; i++) {
-      const fecha = new Date(hoy);
-      fecha.setDate(hoy.getDate() + i);
+  for (let i = 0; i <= 7; i++) {
+    const fecha = new Date(hoy);
+    fecha.setDate(hoy.getDate() + i);
 
-      this.diasDisponibles.push({
-        fecha: `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, '0')}-${String(fecha.getDate()).padStart(2, '0')}`,
-        dia: fecha.toLocaleDateString('es-CO', { weekday: 'short' }),
-        numero: fecha.getDate(),
-        mes: fecha.toLocaleDateString('es-CO', { month: 'short' })
-      });
-    }
+    this.diasDisponibles.push({
+      fecha: `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, '0')}-${String(fecha.getDate()).padStart(2, '0')}`,
+      dia: fecha.toLocaleDateString('es-CO', { weekday: 'short' }),
+      numero: fecha.getDate(),
+      mes: fecha.toLocaleDateString('es-CO', { month: 'short' })
+    });
   }
+}
+
 
   seleccionarServicio(id: string): void {
     this.solicitudDisponibilidad++;
